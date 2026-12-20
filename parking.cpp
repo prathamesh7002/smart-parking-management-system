@@ -8,8 +8,9 @@ using namespace std;
 const int MAX_SLOTS = 20;
 const int TABLE_SIZE = 11;
 
-struct Vehicle
+class Vehicle
 {
+public:
     string number, owner, type;
     int slot = -1;
 };
@@ -19,14 +20,16 @@ string slots[MAX_SLOTS];
 
 // Queue(fifo)-linked list with front and rear end
 
-struct QueueNode
+class QueueNode
 {
+public:
     Vehicle v;
     QueueNode *next;
 };
 
-struct WatingQueue
+class WatingQueue
 {
+public:
     QueueNode *front = nullptr;
     QueueNode *rear = nullptr;
 
@@ -90,8 +93,9 @@ struct WatingQueue
 //      A slot is pushed only when it becomes free, and the array is scanned
 //      only when the stack is empty, so the stack can never overflow.
 
-struct VacatedStack
+class VacatedStack
 {
+public:
     int data[MAX_SLOTS];
     int top = -1;
 
@@ -116,14 +120,16 @@ struct VacatedStack
 // HASH TABLE - separate chaining (key = vehicle number)
 // hash(key) = (h * 31 + character )% TABLE_SIZE
 
-struct HashNode
+class HashNode
 {
+public:
     Vehicle v;
     HashNode *next;
 };
 
-struct HashTable
+class HashTable
 {
+public:
     HashNode *bucket[TABLE_SIZE] = {};
 
     int hashOf(string key)

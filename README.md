@@ -19,7 +19,7 @@ This project solves it with four fundamental data structures:
 | **Queue (FIFO)** | Waiting list when the parking is full | enqueue, dequeue | O(1) |
 | **Stack (LIFO)** | Recently vacated slots (reused first) | push, pop | O(1) |
 | **Hash Table** | Vehicle records, searched by vehicle number | insert, search, delete | O(1) average |
-| **Class / Struct** | `Vehicle` (number, owner, type, slot, entry time) | create, read, update | O(1) |
+| **Classes** | Represent vehicle records and implement the queue, stack, and hash table | create, read, update | O(1) |
 
 > The data structures are **implemented from scratch** in C++ (not just STL wrappers), so the course concepts are demonstrated clearly. STL is only used for `std::string`, `std::vector` as raw storage, and I/O.
 
