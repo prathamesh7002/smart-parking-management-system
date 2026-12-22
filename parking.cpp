@@ -20,9 +20,8 @@ string slots[MAX_SLOTS];
 
 // Queue(fifo)-linked list with front and rear end
 
-class QueueNode
+struct QueueNode
 {
-public:
     Vehicle v;
     QueueNode *next;
 };
@@ -120,9 +119,8 @@ public:
 // HASH TABLE - separate chaining (key = vehicle number)
 // hash(key) = (h * 31 + character )% TABLE_SIZE
 
-class HashNode
+struct HashNode
 {
-public:
     Vehicle v;
     HashNode *next;
 };
@@ -200,13 +198,42 @@ string slotName(int i)
 {
     return "P" + string(i < 9 ? "0" : "") + to_string(i + 1);
 }
-string toUpper(string s)
+bool normalizeVehicleNumber(string &number)
 {
-    for (char &c : s)
+    string compact;
+    bool previousWasSpace = false;
+    for (char c : number)
     {
-        c = toupper((unsigned char)c);
+        if (c == ' ')
+        {
+            if (previousWasSpace || (compact.size() != 2 && compact.size() != 4 && compact.size() != 6))
+                return false;
+            previousWasSpace = true;
+            continue;
+        }
+        previousWasSpace = false;
+        compact += (char)toupper((unsigned char)c);
     }
-    return s;
+
+    if (compact.size() != 10 ||
+        compact[0] < 'A' || compact[0] > 'Z' ||
+        compact[1] < 'A' || compact[1] > 'Z' ||
+        compact[2] < '0' || compact[2] > '9' ||
+        compact[3] < '0' || compact[3] > '9' ||
+        compact[4] < 'A' || compact[4] > 'Z' ||
+        compact[5] < 'A' || compact[5] > 'Z')
+    {
+        return false;
+    }
+    for (size_t i = 6; i < compact.size(); i++)
+    {
+        if (compact[i] < '0' || compact[i] > '9')
+            return false;
+    }
+
+    number = compact.substr(0, 2) + " " + compact.substr(2, 2) + " " +
+             compact.substr(4, 2) + " " + compact.substr(6, 4);
+    return true;
 }
 void fail(string text)
 {
@@ -240,10 +267,14 @@ void parkVehicle(Vehicle v, int i)
 
 void addVehicle(string no, string owner, string type)
 {
-    no = toUpper(no);
-    if (no.empty() || owner.empty())
+    if (!normalizeVehicleNumber(no))
     {
-        fail("vehicle number and owner name are required");
+        fail("invalid vehicle number; expected AA 00 AA 0000");
+        return;
+    }
+    if (owner.empty())
+    {
+        fail("owner name is required");
         return;
     }
     if (type.empty())
@@ -276,7 +307,11 @@ void addVehicle(string no, string owner, string type)
 }
 void exitVehicle(string no)
 {
-    no = toUpper(no);
+    if (!normalizeVehicleNumber(no))
+    {
+        fail("invalid vehicle number; expected AA 00 AA 0000");
+        return;
+    }
     hlBucket = table.hashOf(no);
     Vehicle *p = table.search(no); // hash table search
     if (!p)
@@ -303,7 +338,11 @@ void exitVehicle(string no)
 
 void searchVehicle(string no)
 {
-    no = toUpper(no);
+    if (!normalizeVehicleNumber(no))
+    {
+        fail("invalid vehicle number; expected AA 00 AA 0000");
+        return;
+    }
     hlBucket = table.hashOf(no);
     Vehicle *p = table.search(no);
     if (p)
