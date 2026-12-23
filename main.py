@@ -33,9 +33,9 @@ FONT_S = ("Segoe UI", 8)
 MONO = ("Consolas", 9)
 
 
-# =====================================================================
+
 #  Talking to the C++ engine
-# =====================================================================
+
 def start_engine():
     """Build a source-specific engine executable, then start it."""
     with open(SRC, "rb") as source:
@@ -112,9 +112,8 @@ def read_reply(stream):
             return reply
 
 
-# =====================================================================
 #  Main window
-# =====================================================================
+
 class ParkingApp(tk.Tk):
     SLOT_W, SLOT_H, SLOT_PAD, SLOTS_PER_ROW = 76, 58, 6, 10
 
