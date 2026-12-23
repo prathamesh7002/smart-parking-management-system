@@ -1,4 +1,8 @@
 #include <cctype>
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -7,6 +11,7 @@ using namespace std;
 
 const int MAX_SLOTS = 20;
 const int TABLE_SIZE = 11;
+const char *LOG_FILE = "vehicle_log.txt";
 
 class Vehicle
 {
@@ -14,6 +19,26 @@ public:
     string number, owner, type;
     int slot = -1;
 };
+
+bool logVehicleEvent(const string &event, const Vehicle &vehicle, const string &slot)
+{
+    ofstream log(LOG_FILE, ios::app);
+    if (!log)
+        return false;
+
+    const auto now = chrono::system_clock::to_time_t(chrono::system_clock::now());
+    tm timestamp{};
+#ifdef _WIN32
+    gmtime_s(&timestamp, &now);
+#else
+    gmtime_r(&now, &timestamp);
+#endif
+    log << put_time(&timestamp, "%Y-%m-%d %H:%M:%S UTC")
+        << " | " << event << " | Vehicle: " << vehicle.number
+        << " | Owner: " << vehicle.owner << " | Type: " << vehicle.type
+        << " | Slot: " << slot << '\n';
+    return static_cast<bool>(log);
+}
 
 // array- parking slot
 string slots[MAX_SLOTS];
@@ -273,6 +298,8 @@ void addVehicle(string no, string owner, string type)
         hlBucket = -1;
         message = "parking full." + no + "added to the wating queue(position " + to_string(waiting.size) + ")";
     }
+    if (!logVehicleEvent("IN", v, i >= 0 ? slotName(i) : "WAITING"))
+        message += " (warning: could not write vehicle_log.txt)";
 }
 void exitVehicle(string no)
 {
@@ -285,12 +312,15 @@ void exitVehicle(string no)
         return;
     }
 
+    Vehicle exited = *p;
     int i = p->slot;
     table.remove(no); // hash table delete
     slots[i] = "";    // array upadte
     vacated.push(i);  // stack push
     hlSlot = slotName(i);
     message = no + "exited from " + slotName(i);
+    if (!logVehicleEvent("OUT", exited, slotName(i)))
+        message += " (warning: could not write vehicle_log.txt)";
 
     if (!waiting.isEmpty())
     {

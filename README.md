@@ -1,337 +1,202 @@
 # Smart Parking Space Management System
-### A Data Structures Course Project — C++ Engine + Python Tkinter GUI
 
-> **Subject:** Data Structures  
-> **Languages:** C++ (core logic) · Python/Tkinter (visual interface)  
-> **Core idea:** Every parking operation is powered by a hand-written data structure, and the GUI **shows the data structures working live** so the implementation is visible during demo and viva.
+A desktop parking-management demonstration built with a Python/Tkinter interface and a C++17 engine. The engine owns all parking state and implements the core data structures; the GUI sends commands, receives a complete state snapshot, and draws the result.
 
----
+## Contents
 
-## 1. Project Overview
+- [Project at a glance](#project-at-a-glance)
+- [Repository layout](#repository-layout)
+- [Requirements and launch](#requirements-and-launch)
+- [Using the application](#using-the-application)
+- [Architecture and engine protocol](#architecture-and-engine-protocol)
+- [Data structures and algorithms](#data-structures-and-algorithms)
+- [Command behavior](#command-behavior)
+- [State and lifecycle](#state-and-lifecycle)
+- [Limitations and possible extensions](#limitations-and-possible-extensions)
 
-Parking areas in colleges, offices, hospitals and malls have limited slots. Managing them manually makes it hard to find free slots, locate a vehicle, handle a waiting list, and track occupancy.
+## Project at a glance
 
-This project solves it with four fundamental data structures:
+The application manages a fixed parking area of **20 slots**, named `P01` through `P20`. It can park vehicles, keep overflow vehicles in a waiting list, release vehicles, automatically assign a freed slot to the next waiting vehicle, search by registration number, and show the internal state of its data structures.
 
-| Data Structure | Role in the project | Operations | Complexity |
-|---|---|---|---|
-| **Array** | Stores status of every parking slot (P01…P20) | access, update | O(1) |
-| **Queue (FIFO)** | Waiting list when the parking is full | enqueue, dequeue | O(1) |
-| **Stack (LIFO)** | Recently vacated slots (reused first) | push, pop | O(1) |
-| **Hash Table** | Vehicle records, searched by vehicle number | insert, search, delete | O(1) average |
-| **Classes** | Represent vehicle records and implement the queue, stack, and hash table | create, read, update | O(1) |
-
-> The data structures are **implemented from scratch** in C++ (not just STL wrappers), so the course concepts are demonstrated clearly. STL is only used for `std::string`, `std::vector` as raw storage, and I/O.
-
----
-
-## 2. Architecture
-
-The project is split into two layers that talk through a simple text protocol.
-
-```
-┌────────────────────────────────────────────┐
-│            Tkinter GUI  (Python)           │
-│  Forms · Slot grid · Queue view ·          │
-│  Stack view · Hash-table bucket view · Log │
-└───────────────┬────────────────────────────┘
-                │  JSON commands / JSON responses
-                │  (stdin / stdout of a subprocess)
-┌───────────────▼────────────────────────────┐
-│          C++ Parking Engine (parking.exe)  │
-│  ┌───────┐ ┌───────┐ ┌───────┐ ┌─────────┐ │
-│  │ Array │ │ Queue │ │ Stack │ │HashTable│ │
-│  └───────┘ └───────┘ └───────┘ └─────────┘ │
-│            ParkingManager (logic)          │
-└────────────────────────────────────────────┘
-```
-
-**Why this design?**
-- All data-structure logic stays in **C++**, as required by the synopsis.
-- The GUI never touches the data directly — it only sends commands and **draws the state** the engine returns.
-- After every command the engine returns a full **snapshot** of all four data structures, so the GUI can display exactly what is inside each one.
-
----
-
-## 3. Folder Structure
-
-```
-SmartParking/
-├── README.md
-├── Makefile                  # build the C++ engine
-├── cpp/
-│   ├── main.cpp              # command loop (reads JSON, calls manager, prints JSON)
-│   ├── Vehicle.h             # Vehicle class
-│   ├── SlotArray.h           # Array of parking slots
-│   ├── WaitingQueue.h        # Queue (linked list or circular array)
-│   ├── VacatedStack.h        # Stack of recently freed slots
-│   ├── VehicleHashTable.h    # Hash table (separate chaining)
-│   ├── ParkingManager.h/.cpp # ties everything together
-│   └── json_out.h            # small helper to print state as JSON
-├── gui/
-│   ├── app.py                # Tkinter main window
-│   ├── engine.py             # starts parking.exe, send()/receive() helpers
-│   ├── panels.py             # slot grid, queue, stack, hash-table widgets
-│   └── theme.py              # colours and fonts
-└── docs/
-    └── DS_Synopsis.pdf
-```
-
----
-
-## 4. How Each Data Structure Is Implemented
-
-### 4.1 Array — parking slots
-```cpp
-struct Slot {
-    string id;            // "P01", "P02", ...
-    bool   occupied;
-    string vehicleNo;     // empty if free
-};
-Slot slots[MAX_SLOTS];    // MAX_SLOTS = 20 (configurable)
-```
-- Slot `P05` is simply `slots[4]` → **O(1) access and update**.
-- Finding the first free slot is a linear scan, O(n), used only when the stack has no usable slot.
-
-### 4.2 Queue — waiting vehicles (FIFO)
-- Implemented as a **linked list with `front` and `rear` pointers** (or a circular array).
-- `enqueue(vehicle)` adds at the rear, `dequeue()` removes from the front — both **O(1)**.
-- The first vehicle that arrived when the parking was full is the first to get a slot.
-
-### 4.3 Stack — recently vacated slots (LIFO)
-- Implemented with an **array + `top` index**.
-- When a vehicle exits, its slot number is `push`ed. 
-- When allocating, the engine first `pop`s the stack → **the most recently vacated slot is reused first**.
-- *Stale-entry safety:* a popped slot is checked; if it was already taken through a scan, it is skipped and the next one is popped.
-
-### 4.4 Hash Table — vehicle records
-- **Key:** vehicle number (e.g. `MH12AB1234`). **Value:** `Vehicle` record (owner, type, slot, entry time).
-- **Hash function:** polynomial rolling hash  
-  `h = (h * 31 + ch) % TABLE_SIZE` over every character.
-- **Collision handling:** **separate chaining** — each bucket is a linked list.
-- `insert`, `search`, `remove` are **O(1) on average** (O(n) worst case if every key collides).
-- The GUI shows every bucket and its chain, so collisions are visible.
-
-### 4.5 Vehicle class
-```cpp
-class Vehicle {
-public:
-    string number, owner, type;   // Car / Bike / ...
-    string slotId;                // "" while waiting
-    time_t entryTime;
-};
-```
-
----
-
-## 5. Command Protocol (GUI ⇄ C++)
-
-The GUI sends one JSON line per command; the engine replies with one JSON line.
-
-| Command | Request example | What the engine does |
+| Part | File | Responsibility |
 |---|---|---|
-| `add_vehicle` | `{"cmd":"add","no":"MH12AB1234","owner":"Rahul Patil","type":"Car"}` | Validate → allocate slot **or** enqueue |
-| `exit_vehicle` | `{"cmd":"exit","no":"MH12AB1234"}` | Hash search → free slot → push to stack → promote from queue |
-| `search` | `{"cmd":"search","no":"MH12AB1234"}` | Hash search, returns record + bucket index |
-| `status` | `{"cmd":"status"}` | Counts + full snapshot |
-| `reset` | `{"cmd":"reset"}` | Clears everything |
+| Desktop interface | `main.py` | Creates the Tkinter dashboard, gathers input, communicates with the engine, displays messages and redraws state snapshots. |
+| Parking engine | `parking.cpp` | Implements vehicle operations, owns all state and emits snapshots over standard output. |
 
-**Response (simplified):**
-```json
-{
-  "ok": true,
-  "message": "MH12AB1234 parked at P05",
-  "trace": ["hash('MH12AB1234') = bucket 7", "Stack empty -> scanned array", "slots[4] = occupied"],
-  "slots":  [{"id":"P01","occ":true,"veh":"MH12AA1111"}, ...],
-  "queue":  ["MH12FF6666", "MH12GG7777"],
-  "stack":  ["P02", "P09"],
-  "hash":   {"0":[], "7":[{"no":"MH12AB1234","slot":"P05"}], ...},
-  "stats":  {"total":20,"occupied":5,"free":15,"waiting":0}
-}
-```
-The **`trace`** array is what makes the implementation *visible*: it lists, step by step, which data structure was touched and how.
+There is no database or external Python package. The engine appends vehicle arrival and departure events to `vehicle_log.txt` in the project directory.
 
----
+## Repository layout
 
-## 6. System Workflow
-
-### 6.1 Vehicle Entry
-```mermaid
-flowchart TD
-    A[Vehicle arrives] --> B[Enter number, owner, type in GUI]
-    B --> C{Valid input and not already parked?}
-    C -- No --> X[Show error]
-    C -- Yes --> D{Free slot available?}
-    D -- Yes --> E[Pop Stack for recent slot, else scan Array]
-    E --> F[Mark slot occupied in Array]
-    F --> G[Insert Vehicle into Hash Table]
-    G --> H[Vehicle Parked]
-    D -- No --> I[Enqueue into Waiting Queue]
-    I --> J[Show queue position]
-    H --> K[Refresh GUI snapshot]
-    J --> K
+```text
+.
+├── README.md       # Project and usage documentation
+├── main.py         # Tkinter GUI and C++ process wrapper
+├── parking.cpp     # C++17 parking engine and data structures
+└── vehicle_log.txt # Created on first vehicle arrival; append-only event history
 ```
 
-### 6.2 Vehicle Exit
-```mermaid
-flowchart TD
-    A[Enter vehicle number] --> B[Hash Table search]
-    B --> C{Found?}
-    C -- No --> X[Show 'not found']
-    C -- Yes --> D[Delete record from Hash Table]
-    D --> E[Mark slot free in Array]
-    E --> F[Push slot into Stack]
-    F --> G{Waiting Queue empty?}
-    G -- Yes --> H[Slot stays free]
-    G -- No --> I[Dequeue first vehicle]
-    I --> J[Pop Stack -> assign same slot]
-    J --> K[Insert into Hash Table]
-    H --> L[Refresh GUI snapshot]
-    K --> L
-```
+## Requirements and launch
 
-### 6.3 Worked Example (from the synopsis)
-1. Add 5 vehicles → they take `P01`–`P05`; Array shows 5 occupied, Hash Table shows 5 records.
-2. Add `MH12FF6666` → all full → goes into the **Queue**.
-3. `MH12BB2222` exits → record deleted from Hash Table, `P02` freed, **`P02` pushed on Stack**.
-4. Engine dequeues `MH12FF6666`, pops `P02`, assigns it → Queue empty, Stack empty again.
+- Python 3 with Tkinter available.
+- `g++` on `PATH`, with C++17 support.
+- A graphical desktop session for the Tkinter window.
 
----
-
-## 7. GUI Design (Tkinter)
-
-The window is a dashboard whose panels map **one-to-one** to the data structures:
-
-```
-┌───────────────────────────────────────────────────────────────┐
-│ SMART PARKING MANAGEMENT SYSTEM            Total 20 | Free 15 │
-├───────────────┬───────────────────────────────────────────────┤
-│  CONTROLS     │  ARRAY VIEW – Parking Slots                   │
-│  Vehicle No   │  [P01][P02][P03][P04][P05] ... green = free,  │
-│  Owner        │  red = occupied (hover shows vehicle)         │
-│  Type  [v]    ├───────────────────────┬───────────────────────┤
-│  [Add Vehicle]│  QUEUE VIEW (FIFO)    │  STACK VIEW (LIFO)    │
-│  [Exit]       │  front → [A][B][C]    │  top → P09            │
-│  [Search]     │        ← rear         │         P02           │
-│  [Reset]      ├───────────────────────┴───────────────────────┤
-│               │  HASH TABLE VIEW – buckets 0…N and chains     │
-│               │  [7] → MH12AB1234 → MH12CD5678 (collision)    │
-├───────────────┴───────────────────────────────────────────────┤
-│  OPERATION LOG: step-by-step trace from the C++ engine        │
-└───────────────────────────────────────────────────────────────┘
-```
-
-**Visibility features (for the course evaluation):**
-- **Colour-coded array grid** — instantly shows slot status.
-- **Queue and Stack drawn as boxes** with front/rear and top markers; items animate in and out (enqueue/dequeue, push/pop).
-- **Hash-table panel** lists every bucket and chain; the searched/inserted bucket is **highlighted**.
-- **Operation log** prints the engine `trace`, e.g.  
-  `hash("MH12BB2222") → bucket 3` · `Delete from bucket 3` · `slots[1] = FREE` · `push P02` · `dequeue MH12FF6666` · `pop P02`.
-- **Complexity tag** shown beside each operation (e.g. `Hash search: O(1) avg`).
-
----
-
-## 8. Menu ↔ GUI Mapping
-
-| Synopsis menu option | GUI element |
-|---|---|
-| 1. Add Vehicle | Form + **Add Vehicle** button |
-| 2. Allocate Parking | Automatic on add; also triggered when a slot frees up |
-| 3. Vehicle Exit | **Exit** button |
-| 4. Search Vehicle | **Search** button (highlights bucket) |
-| 5. Display Parking Status | Slot grid + counters |
-| 6. Display Waiting Queue | Queue panel |
-| 7. Display Recently Vacated Slots | Stack panel |
-| 8. Display All Vehicles | Vehicle table / Hash-table panel |
-| 9. Exit | Window close (engine shut down cleanly) |
-
----
-
-## 9. Build and Run
-
-**Requirements:** g++ (C++17), Python 3.8+ (Tkinter is bundled with the standard Python installer; on Ubuntu: `sudo apt install python3-tk`).
+From the project directory, start the application with:
 
 ```bash
-# 1. Build the C++ engine
-cd SmartParking
-g++ -std=c++17 -O2 cpp/*.cpp -o parking        # Windows: -o parking.exe
-
-# 2. Run the GUI
-python gui/app.py
-```
-Optional `Makefile`:
-```make
-all:
-	g++ -std=c++17 -O2 cpp/*.cpp -o parking
+python3 main.py
 ```
 
-**Test the engine without the GUI:**
+On Windows, `python main.py` is also commonly used. On Linux, install the distribution's Tkinter package if Python reports that the `tkinter` module is missing (for example, `python3-tk` on Debian/Ubuntu).
+
+On startup, `main.py` hashes the contents of `parking.cpp` and uses that digest in the executable name under the operating system's temporary directory. If that executable is absent, it runs:
+
 ```bash
-echo '{"cmd":"status"}' | ./parking
+g++ -std=c++17 parking.cpp -o <temporary-engine-path>
 ```
 
----
+The source-specific filename makes a changed C++ source use a different engine executable. To build and run the engine manually, use:
 
-## 10. Suggested Development Plan
+```bash
+g++ -std=c++17 parking.cpp -o parking
+./parking
+```
 
-| Step | Task |
-|---|---|
-| 1 | Write `Vehicle`, `SlotArray`, `WaitingQueue`, `VacatedStack`, `VehicleHashTable` with a small `main()` test each |
-| 2 | Write `ParkingManager` (add, exit, search, status) and verify with the 5-slot example |
-| 3 | Add JSON output + `trace` generation |
-| 4 | Build `engine.py` (subprocess wrapper) and test from Python |
-| 5 | Build the Tkinter panels one by one: Array → Queue → Stack → Hash Table → Log |
-| 6 | Add highlights/animations, input validation, error messages |
-| 7 | Test edge cases (below), write report, prepare demo |
+The standalone engine reads commands from standard input and prints responses to standard output. It does not provide an interactive text menu; its command format is described below.
 
----
+## Using the application
 
-## 11. Test Cases
+### Vehicle controls
 
-| # | Scenario | Expected result |
+- **Vehicle number** and **Owner name** are text fields. The vehicle number is converted to uppercase in the engine. The GUI uses Enter in either field to submit an add operation.
+- **Vehicle type** is selected from `Car`, `Bike`, `Truck`, or `Other`; the GUI defaults to `Car`.
+- **Add Vehicle (Allocate Parking)** parks the vehicle if a slot is available; otherwise, it appends the vehicle to the waiting queue.
+- **Vehicle Exit** looks up the entered number and removes that parked vehicle. If vehicles are waiting, the first one is automatically moved into the released slot.
+- **Search Vehicle (Hash Table)** looks in the parked-vehicle hash table and then checks the waiting queue.
+- **Load Demo Data** resets the system, fills all 20 slots, and adds two waiting vehicles. It selects `MH12BB2222` in the number field so an exit can demonstrate queue promotion.
+- **Reset System** asks for confirmation and clears parked vehicles, waiting vehicles, vacated slots, and hash records.
+
+### Dashboard
+
+- **Counters** show total slots, occupied slots, free slots, and waiting vehicles.
+- **Array panel** draws all 20 slots. Green indicates free; red indicates occupied. The vehicle number is shown in an occupied slot, along with its array index. Clicking an occupied slot copies its number into the input field.
+- **Queue panel** shows vehicles in FIFO order, with the front at the left. It displays up to four entries and summarizes any additional entries.
+- **Stack panel** shows recently vacated slots with the top first. It displays up to six entries and summarizes any additional entries.
+- **Hash table panel** draws all 11 buckets and their linked-list chains. The bucket touched by a recent operation is highlighted.
+- A successful or failed operation displays a status message beneath the controls. Slot and bucket highlights clear after about 2.5 seconds.
+
+The interface displays a snapshot returned by the C++ engine; it does not maintain a second authoritative copy of the parking state.
+
+## Architecture and engine protocol
+
+The Python process starts one long-running C++ subprocess. For each operation, the GUI writes one command line to the engine's standard input and reads response lines until `END`. The engine then waits for the next command. The GUI sends `quit` when the window closes.
+
+The protocol is plain text, with fields separated by `|` (not JSON):
+
+| Command | Input line | Meaning |
 |---|---|---|
-| 1 | Add vehicle with free slots | Gets a slot; Hash Table has the record |
-| 2 | Add duplicate vehicle number | Rejected with message |
-| 3 | Add vehicle when full | Enqueued; queue position shown |
-| 4 | Exit a parked vehicle | Slot freed, pushed on Stack, queue head promoted |
-| 5 | Exit unknown vehicle | "Not found" |
-| 6 | Search existing / missing vehicle | Record shown / "Not found" |
-| 7 | Two keys in the same bucket | Chain displayed correctly; delete works on either |
-| 8 | Several exits, then several entries | Slots reused in LIFO order |
-| 9 | Several vehicles waiting | Served in FIFO order |
-| 10 | Empty input / invalid plate | Validation error, nothing changes |
+| Add | `add|<number>|<owner>|<type>` | Validate and park or enqueue a vehicle. |
+| Exit | `exit|<number>` | Remove a parked vehicle and promote the queue front if present. |
+| Search | `search|<number>` | Find a parked record or report that it is waiting. |
+| Reset | `reset` | Clear all in-memory structures. |
+| Quit | `quit` | Stop the engine process. |
 
----
+After each non-quit command, the engine emits the following record types and then `END`:
 
-## 12. Advantages
-- Fast vehicle lookup, O(1) average, through the hash table.
-- Fair FIFO waiting list; automatic allocation.
-- Clear visual proof of how each data structure works.
-- Modular code — each structure is in its own file and can be tested alone.
-
-## 13. Limitations
-- Data is in memory only (lost on close) — no database/file storage yet.
-- Designed for small and medium parking areas.
-- No sensors, payments or reservations in this version.
-
-## 14. Future Scope
-Save/load records (file or SQLite) · parking-fee calculation · digital tickets · admin login · multiple parking areas · QR-code entry/exit · number-plate recognition · reports and history · mobile app.
-
----
-
-## 15. References
-- Data Structures and Algorithms using C++ — standard academic reference material.
-- C++ Standard Library and compiler documentation.
-- Python `tkinter` documentation.
-- Course notes and Data Structures laboratory material.
-
----
-
-## 16. Team / Submission Details
-| Field | Details |
+| Output line | Contents |
 |---|---|
-| Student name(s) | _fill in_ |
-| Roll number(s) | _fill in_ |
-| Class / Division | _fill in_ |
-| Guide / Faculty | _fill in_ |
-| Academic year | _fill in_ |
+| `OK|...` / `ERR|...` | Operation result and status text. |
+| `HIGHLIGHT|<slot>|<bucket>` | Slot and hash bucket to highlight; either may be empty or `-1`. |
+| `SLOT|<slot-id>|<number>` | One line for every slot; an empty number means the slot is free. |
+| `QUEUE|<number>|<owner>|<type>` | One line for each waiting vehicle, front to rear. |
+| `STACK|<slot-id>` | One line for each vacated slot, top to bottom. |
+| `BUCKET|<index>|<number>,<slot-id>|...` | One line for each bucket, including empty buckets. Entries follow the linked-list order. |
+| `END` | End of the response snapshot. |
+
+Because `|` separates fields, the GUI replaces it with a space in the number and owner inputs before sending them. The direct engine protocol expects callers to avoid `|` in values. The current protocol does not escape arbitrary field contents.
+
+## Data structures and algorithms
+
+### Slot array
+
+The engine declares `string slots[MAX_SLOTS]`, where `MAX_SLOTS` is 20. Index 0 is `P01`, index 19 is `P20`; an empty string marks a free slot, and a registration number marks an occupied one. Reading or updating a known index takes **O(1)** time. If no recently freed slot is available from the stack, locating a free slot scans the array in **O(n)** time.
+
+### Waiting queue: linked FIFO
+
+`WatingQueue` (the class name as written in the source) is a singly linked queue of `Vehicle` records, with `front`, `rear`, and `size` fields. Enqueue appends at the rear and dequeue removes from the front, both in **O(1)** time. `contains` traverses the queue in **O(q)** time, where `q` is the number of waiting vehicles. The first vehicle that had to wait is therefore the first one considered for promotion.
+
+### Vacated-slot stack: array-backed LIFO
+
+`VacatedStack` stores slot indices in a fixed array with a `top` index. Exiting a vehicle pushes its slot; allocation pops the most recently vacated slot before scanning the slot array. Push and pop take **O(1)** time. The engine pushes at most one entry per slot becoming free, and removes a stack entry when that slot is reused.
+
+When an exit is followed by a queue promotion, the just-freed slot is pushed and then immediately popped to assign it to the waiting vehicle. In that case, it generally does not remain visible in the stack after the operation completes.
+
+### Vehicle hash table: separate chaining
+
+`HashTable` has 11 buckets (`TABLE_SIZE = 11`). The key is the uppercase vehicle number. The hash function processes each byte as an unsigned character:
+
+```text
+h = 0
+for each character c in key:
+    h = (h * 31 + c) % 11
+```
+
+Each bucket is the head of a singly linked list. Insertion prepends a record; search walks the selected chain; removal unlinks and deletes a matching node. These operations are **O(1) average** under a reasonable distribution and **O(r)** in the worst case, where `r` is the number of records in the chain (up to all parked vehicles). The number of buckets is fixed and the table does not resize.
+
+The table contains parked vehicles only. Waiting vehicles remain in the queue, and duplicate prevention checks both structures. A search checks the table first and then scans the queue.
+
+### Vehicle record
+
+Each `Vehicle` stores a registration number, owner name, vehicle type, and integer slot index. The default slot value is `-1`, used for a vehicle that is not currently assigned a slot (such as a waiting vehicle).
+
+### Complexity overview
+
+Here `n` is the slot count (20), `q` the waiting-queue length, and `r` a hash-chain length.
+
+| Operation | Cost | Notes |
+|---|---:|---|
+| Read/update known slot | O(1) | Direct array index. |
+| Find a slot for a new vehicle | O(1) or O(n) | Stack pop if available; otherwise array scan. |
+| Queue enqueue/dequeue | O(1) | Rear/front pointers. |
+| Check duplicate in waiting queue | O(q) | Linear traversal. |
+| Hash insert/search/delete | O(1) average, O(r) worst | Separate chaining; fixed 11 buckets. |
+| Search a waiting vehicle | O(q) | Used when it is not found in the hash table. |
+| Emit a complete snapshot | O(n + q + 11 + p) | `p` is the number of parked hash records traversed. |
+
+## Command behavior
+
+### Adding a vehicle
+
+The engine uppercases the registration number, requires both number and owner, checks for duplicates among parked and waiting vehicles, and tries to obtain a slot. A slot is taken from the vacated-slot stack first; otherwise the slot array is scanned from `P01` upward. A parked record is written into the slot array and inserted into the hash table. If no slot is free, the vehicle is appended to the waiting queue.
+
+The GUI's type selector supplies one of its four listed types. At the engine-protocol level, an empty type defaults to `Car`; other non-empty values are stored without validation.
+
+### Exiting a vehicle
+
+The engine uppercases the number and searches the hash table. If absent, it reports not found (even if the number is in the waiting queue; waiting vehicles cannot be exited through this operation). If present, the hash record is removed, its slot is cleared, and that slot is pushed onto the stack. If the queue is non-empty, its front vehicle is dequeued and assigned a slot immediately, normally the just-freed slot.
+
+### Searching
+
+Search is case-insensitive for ASCII registration letters because the engine uppercases the query. A parked match reports owner, type, and slot and highlights the slot and bucket. A waiting match reports that the vehicle is in the queue. A missing number produces an error status.
+
+### Resetting
+
+Reset clears all 20 slot strings, deletes all waiting-queue nodes and hash-table nodes, and empties the vacated-slot stack. It does not restart the subprocess; subsequent operations continue in the same engine process.
+
+### Vehicle event log
+
+Every accepted vehicle arrival appends an `IN` record, including arrivals placed in the waiting queue. A successful exit appends an `OUT` record. Rejected duplicate/invalid arrivals, unsuccessful exits, searches, and system resets do not add log records. Each plain text line contains the UTC timestamp, event, vehicle number, owner, type, and slot (or `WAITING` for an arrival queued at capacity). The log is kept when the application is reset or closed; remove `vehicle_log.txt` manually if you want to clear its history. If the file cannot be written, the parking operation still completes and the status message includes a warning.
+
+## State and lifecycle
+
+Parking state lives only in process memory. Closing the application ends the engine process and discards current parking state; the separate `vehicle_log.txt` event history remains on disk. The GUI sends a `quit` command on normal window close. The C++ source uses raw pointers for linked queue and hash nodes and explicitly deletes nodes on dequeue, reset, and hash removal/clear.
+
+## Limitations and possible extensions
+
+- The capacity and hash bucket count are compile-time constants (20 and 11).
+- Current parking state is not persisted across application runs; vehicle arrival/departure events are retained in `vehicle_log.txt`.
+- There are no fees, timestamps, reservations, authentication, sensor integration, or reporting features.
+- Owner/type values are not escaped by the line protocol; the GUI protects its separator by replacing `|`, while direct protocol users must do the same.
+- The GUI presents the slot, queue, stack, and hash structures, but does not show an operation-by-operation algorithm trace.
+
+Possible extensions include configurable capacity, persistence (for example SQLite), parking-duration and fee calculations, richer validation, a history view, and protocol escaping or a structured serialization format.

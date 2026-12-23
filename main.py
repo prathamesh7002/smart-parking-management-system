@@ -53,6 +53,7 @@ def start_engine():
             raise RuntimeError("Could not build parking.cpp:\n" + result.stderr[:1500])
     return subprocess.Popen(
         [exe_path],
+        cwd=HERE,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
